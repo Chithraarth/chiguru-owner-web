@@ -4,6 +4,62 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import runtimeErrorOverlay from "@replit/vite-plugin-runtime-error-modal";
 import { VitePWA } from "vite-plugin-pwa";
+import type { Plugin } from "vite";
+
+// SEO extras for the static landing page:
+// - FAQPage structured data, read from the page's own <details><summary>
+//   blocks so it always matches what visitors see;
+// - sitemap.xml dated with the build, so search engines see when pages changed.
+const SITE = "https://thechiguru.com";
+const SITEMAP = [
+  { path: "/", changefreq: "weekly", priority: "1.0" },
+  { path: "/privacy", changefreq: "yearly", priority: "0.3" },
+  { path: "/terms", changefreq: "yearly", priority: "0.3" },
+  { path: "/delete-account", changefreq: "yearly", priority: "0.2" },
+];
+const plainText = (s: string) =>
+  s
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([.,!?;:])/g, "$1")
+    .trim();
+function seo(): Plugin {
+  return {
+    name: "chiguru-seo",
+    apply: "build",
+    transformIndexHtml(html) {
+      const faq = [...html.matchAll(/<details[^>]*>\s*<summary[^>]*>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)]
+        .map(([, q, a]) => ({ q: plainText(q), a: plainText(a) }))
+        .filter((x) => x.q && x.a);
+      if (!faq.length) return html;
+      const ld = {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        mainEntity: faq.map(({ q, a }) => ({
+          "@type": "Question",
+          name: q,
+          acceptedAnswer: { "@type": "Answer", text: a },
+        })),
+      };
+      const tag = `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>`;
+      return html.replace("</head>", `${tag}\n</head>`);
+    },
+    generateBundle() {
+      const today = new Date().toISOString().slice(0, 10);
+      const urls = SITEMAP.map(
+        (p) =>
+          `  <url><loc>${SITE}${p.path}</loc><lastmod>${today}</lastmod><changefreq>${p.changefreq}</changefreq><priority>${p.priority}</priority></url>`,
+      ).join("\n");
+      this.emitFile({
+        type: "asset",
+        fileName: "sitemap.xml",
+        source: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`,
+      });
+    },
+  };
+}
 
 const rawPort = process.env.PORT;
 
@@ -51,6 +107,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     runtimeErrorOverlay(),
+    seo(),
     // The site is now only the landing page. selfDestroying ships a service
     // worker that removes the old web app's worker (and its cached shell) from
     // returning visitors' browsers, so they get the landing page, not the app.
